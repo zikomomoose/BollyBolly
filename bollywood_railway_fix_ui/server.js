@@ -1,0 +1,33 @@
+import express from 'express';
+import http from 'http';
+import { Server } from 'socket.io';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+
+app.use(express.static(path.join(__dirname, 'public')));
+app.get('/health', (req,res)=>res.send('ok'));
+
+// Simple rooms relay (optional, won't break if client doesn't use it)
+const rooms = new Map();
+function makeCode(){ const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s=''; for(let i=0;i<5;i++) s+=c[Math.floor(Math.random()*c.length)]; return s; }
+io.on('connection', (socket)=>{
+  let joined=null;
+  socket.on('create_room', ()=>{ let code; do{code=makeCode()}while(rooms.has(code)); rooms.set(code, new Set([socket.id])); socket.join(code); joined=code; socket.emit('room_created', code); });
+  socket.on('join_room', (code)=>{ code=(code||'').toUpperCase(); if(!rooms.has(code)) rooms.set(code, new Set()); rooms.get(code).add(socket.id); socket.join(code); joined=code; socket.emit('room_joined', code); socket.to(code).emit('system','A player joined.'); });
+  const relay = (evt)=> (p)=>{ if(!joined) return; socket.to(joined).emit(evt,p); };
+  socket.on('start_round', relay('start_round'));
+  socket.on('guess', relay('guess'));
+  socket.on('full_guess', relay('full_guess'));
+  socket.on('hint', relay('hint'));
+  socket.on('lifeline', relay('lifeline'));
+});
+
+const PORT = process.env.PORT || 5174;
+server.listen(PORT, ()=> console.log('Server listening on :' + PORT));
